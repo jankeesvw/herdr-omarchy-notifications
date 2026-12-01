@@ -1,0 +1,76 @@
+#!/bin/bash
+
+# Sends a notification to Omarchy, with the agent's icon as its picture:
+#
+#   send <picture> <icon> <tile> <color> <tint> <dot> -- <omarchy-notification-send's arguments...>
+#
+# The picture is the icon on the tile programs.json gives the agent, with its
+# status as a dot. Without one (no icon, an unreadable one) the notification
+# still goes. This runs in one program because a toast that has closed takes
+# its unfinished work with it, but not a program it started.
+
+export LC_ALL=C
+size=96
+glyph=60
+
+# An attribute of the icon's own <svg>.
+attribute() {
+  [[ $open =~ [[:space:]]"$1"[[:space:]]*=[[:space:]]*[\"\']([^\"\']*)[\"\'] ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+
+# One SVG of plain shapes: Qt, which draws it in the shell, has no nested <svg>.
+draw() {
+  local icon=$1 tile=${2:-#1c1d21} color=${3:-#ffffff} tint=$4 dot=$5
+  local svg open body own="" name value x y w h move
+  svg=$(tr '\n' ' ' <"$icon") || return
+  [[ $svg =~ \<svg[^\>]*\> ]] || return
+  open=${BASH_REMATCH[0]}
+  body=${svg#*"$open"}
+  body=${body%"</svg>"*}
+
+  read -r x y w h < <(attribute viewBox | tr ',' ' ')
+  if [[ -z $h ]]; then
+    x=0 y=0 w=$(attribute width) h=$(attribute height)
+  fi
+  move=$(awk -v x="${x:-0}" -v y="${y:-0}" -v w="${w:-24}" -v h="${h:-24}" -v size=$size -v glyph=$glyph 'BEGIN {
+    w += 0; h += 0
+    if (w <= 0 || h <= 0) exit 1
+    s = glyph / (w > h ? w : h)
+    printf "translate(%.3f %.3f) scale(%.4f)", (size - w * s) / 2 - x * s, (size - h * s) / 2 - y * s, s
+  }') || return
+
+  for name in fill fill-rule clip-rule stroke stroke-width stroke-linecap stroke-linejoin; do
+    value=$(attribute "$name") && own+=" $name=\"$value\""
+  done
+  [[ $tint == true && $own != *' fill="'* ]] && own+=" fill=\"$color\""
+  body="<g transform=\"$move\"$own>$body</g>"
+
+  # One color (tint): every paint is that color. Otherwise the icon's own.
+  body=$(sed -E -e 's|<title[^>]*>[^<]*</title>||g' -e "s/currentColor/$color/g" <<<"$body")
+  if [[ $tint == true ]]; then
+    body=$(sed -E -e 's/(fill|stroke)="none"/\1=none/g' -e "s/(fill|stroke)=\"[^\"]*\"/\1=\"$color\"/g" -e 's/(fill|stroke)=none/\1="none"/g' <<<"$body")
+  fi
+
+  printf '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="%d" height="%d" viewBox="0 0 %d %d">' $size $size $size $size
+  printf '<rect x="1" y="1" width="%d" height="%d" rx="22" fill="%s" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/>%s' $((size - 2)) $((size - 2)) "$tile" "$body"
+  [[ -z $dot ]] || printf '<circle cx="76" cy="76" r="17" fill="%s"/><circle cx="76" cy="76" r="12" fill="%s"/>' "$tile" "$dot"
+  printf '</svg>\n'
+}
+
+picture=$1
+icon=$2
+look=("$3" "$4" "$5" "$6")
+shift 7
+
+image=()
+if [[ -n $icon && $icon == *.svg && -r $icon ]]; then
+  mkdir -p "${picture%/*}"
+  if draw "$icon" "${look[@]}" >"$picture.$$" && [[ -s $picture.$$ ]]; then
+    mv -f "$picture.$$" "$picture" && image=(--image "$picture")
+  fi
+  rm -f "$picture.$$"
+elif [[ -n $icon && -r $icon ]]; then
+  image=(--image "$icon")
+fi
+
+exec omarchy-notification-send "${image[@]}" "$@"

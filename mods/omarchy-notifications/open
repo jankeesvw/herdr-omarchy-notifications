@@ -1,0 +1,32 @@
+#!/bin/bash
+
+# What a click on a notification does: run its command in Herdr, then bring
+# Herdr's window to the front (or start it).
+#
+#   open                                    only the window
+#   open agent.focus '{"terminal":"t7"}'    show that agent first
+
+PATH="$PATH:$HOME/.local/bin"
+
+# One string, not `-- herdr-app`: Omarchy 4.0 only knows that form.
+app=$(command -v herdr-app)
+show_window() {
+  omarchy-launch-or-focus '^herdr-app$' "uwsm-app -- ${app@Q}"
+}
+
+act() {
+  [[ -z ${1-} ]] || herdr-app "do" "$1" "${2:-"{}"}" >/dev/null 2>&1
+}
+
+if herdr-app status >/dev/null 2>&1; then
+  act "$@"
+else
+  # A window that just opened doesn't know its terminals yet: ask until it does.
+  show_window &
+  for _ in {1..100}; do
+    sleep 0.1
+    herdr-app status >/dev/null 2>&1 && act "$@" && break
+  done
+fi
+
+show_window
